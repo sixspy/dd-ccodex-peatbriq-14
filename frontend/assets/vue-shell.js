@@ -33,6 +33,7 @@ createApp({
           {h:'/index.html', t:'总览'},
           {h:'/cut.html', t:'湿基采掘'},
           {h:'/dry.html', t:'晾晒含水'},
+          {h:'/reconcile.html', t:'塘晒对账'},
           {h:'/press.html', t:'机次结批'},
           {h:'/calorific.html', t:'热值检定'},
           {h:'/stack.html', t:'垛码入库'},

@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend import (
+    align_flow,
     calorific_flow,
     calorimeter_stub,
     cut_flow,
@@ -124,6 +125,7 @@ def api_dashboard(authorization: str | None = Header(default=None)):
         "calorific": calorific_flow.calorific_board(conn),
         "stack": stack_flow.stack_board(conn),
         "ship": ship_flow.ship_board(conn),
+        "align": align_flow.align_board(conn),
         "calorimeter": calorimeter_stub.get_state(conn),
         "moisture_meter": moisture_stub.get_state(conn),
     }
@@ -311,6 +313,65 @@ def api_close_rack(rack_id: int, authorization: str | None = Header(default=None
     user = actor_from(authorization, write=True)
     try:
         return dry_flow.close_rack(db(), rack_id, user["login_name"])
+    except Exception as e:
+        raise map_err(e) from e
+
+
+# ---------- ton align（湿吨入塘 × 晾晒减重 同笔对齐） ----------
+class AlignLineBody(BaseModel):
+    ledger_id: int
+    wet_tons: float
+    loss_tons: float
+
+
+class AlignDraftBody(BaseModel):
+    align_code: str
+    lines: list[AlignLineBody]
+    note: str = ""
+
+
+@app.get("/api/align/drafts")
+def api_align_drafts(authorization: str | None = Header(default=None)):
+    actor_from(authorization)
+    conn = db()
+    return [
+        {**d, "lines": align_flow.get_lines(conn, d["id"])}
+        for d in align_flow.list_drafts(conn)
+    ]
+
+
+@app.get("/api/align/state")
+def api_align_state(authorization: str | None = Header(default=None)):
+    actor_from(authorization)
+    return align_flow.align_state(db())
+
+
+@app.get("/api/align/losses")
+def api_align_losses(authorization: str | None = Header(default=None)):
+    actor_from(authorization)
+    return align_flow.list_losses(db())
+
+
+@app.post("/api/align/drafts")
+def api_align_draft_create(body: AlignDraftBody, authorization: str | None = Header(default=None)):
+    user = actor_from(authorization, write=True)
+    try:
+        return align_flow.open_draft(
+            db(),
+            align_code=body.align_code,
+            lines=[ln.model_dump() for ln in body.lines],
+            note=body.note,
+            actor=user["login_name"],
+        )
+    except Exception as e:
+        raise map_err(e) from e
+
+
+@app.post("/api/align/drafts/{draft_id}/confirm")
+def api_align_draft_confirm(draft_id: int, authorization: str | None = Header(default=None)):
+    user = actor_from(authorization, write=True)
+    try:
+        return align_flow.confirm_draft(db(), draft_id, user["login_name"])
     except Exception as e:
         raise map_err(e) from e
 

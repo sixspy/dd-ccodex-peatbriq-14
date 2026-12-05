@@ -54,6 +54,15 @@
           <span class="muted">已结批</span></div>
         <div class="card"><h2>垛场余吨</h2><div class="stat">${dash.stack.remain_tons_total}</div>
           <span class="muted">垛位 ${dash.stack.stack_count}</span></div>
+        <div class="card"><h2>塘晒对齐</h2>
+          <p>入塘湿吨 <strong>${dash.align.wet_in_tons}</strong> · 减重 <strong>${dash.align.loss_tons}</strong> · 干吨 <strong>${dash.align.dry_tons}</strong></p>
+          <p>
+            <span class="badge ${dash.align.balanced ? "ok" : "warn"}">${dash.align.balanced ? "双边平衡" : "账实不平"}</span>
+            <span class="badge ${dash.align.dangling_count ? "warn" : "ok"}">悬空 ${dash.align.dangling_count}</span>
+          </p>
+          <p class="muted">待确认草稿 ${dash.align.pending_count} · 已对齐联单 ${dash.align.confirmed_count}</p>
+          <p><a href="/reconcile.html">进入塘晒对账 →</a></p>
+        </div>
         <div class="card"><h2>累计发运</h2><div class="stat">${dash.ship.shipped_tons}</div>
           <span class="muted">扣垛吨</span></div>
         <div class="card"><h2>外置仪器</h2>
@@ -120,8 +129,18 @@
           { key: "pit_code", label: "塘" },
           { key: "wet_tons", label: "湿吨" },
           { key: "fibre_grade", label: "纤维品级" },
-          { key: "status", label: "状态" },
+          {
+            key: "status",
+            label: "对齐状态",
+            fmt: (r) =>
+              r.status === "已入塘"
+                ? "<span class='badge ok'>已入塘·同笔对齐</span>"
+                : r.status === "晾晒中"
+                ? "<span class='badge warn'>晾晒中</span>"
+                : "<span class='badge warn'>在塘·待对齐</span>",
+          },
         ])}
+        <p class="muted">湿吨入塘与晾晒减重须在<a href="/reconcile.html">塘晒对账</a>同笔对齐，禁止入塘成功减重悬空。</p>
       </div>`;
     const act = document.getElementById("pit-actions");
     pits
@@ -170,6 +189,7 @@
   async function renderDry() {
     const racks = await API.get("/api/racks");
     const ledgers = await API.get("/api/ledgers");
+    const losses = await API.get("/api/align/losses");
     const elig = ledgers.filter((l) => l.cleared && l.status !== "晾晒中");
     main.innerHTML = `
       <div class="card">
@@ -206,6 +226,17 @@
           },
         ])}
         <div id="rack-close"></div>
+      </div>
+      <div class="card">
+        <h2>正式晾晒减重栏（同笔对齐）</h2>
+        ${tableFrom(losses, [
+          { key: "ledger_code", label: "采掘单" },
+          { key: "wet_tons", label: "入塘湿吨" },
+          { key: "loss_tons", label: "晾晒减重" },
+          { key: "dry_tons", label: "留存干吨" },
+          { key: "operator", label: "工号" },
+        ])}
+        <p class="muted">减重栏只随<a href="/reconcile.html">对齐联单确认</a>原子双写落账，草稿阶段不动本栏。</p>
       </div>`;
     const rc = document.getElementById("rack-close");
     racks
@@ -568,6 +599,174 @@
     };
   }
 
+  async function renderReconcile() {
+    const [state, drafts] = await Promise.all([
+      API.get("/api/align/state"),
+      API.get("/api/align/drafts"),
+    ]);
+    const ledgers = await API.get("/api/ledgers");
+    const elig = ledgers.filter((l) => l.status === "在塘");
+    const dangling =
+      state.dangling_loss_align_ids.length +
+      state.dangling_intake_align_ids.length +
+      state.unbacked_confirmed_align_ids.length;
+    const lineRows = drafts.flatMap((d) =>
+      (d.lines || []).map((ln) => ({
+        align_code: d.align_code,
+        status: d.status,
+        ledger_code: ln.ledger_code,
+        wet_tons: ln.wet_tons,
+        loss_tons: ln.loss_tons,
+        dry_tons: ln.dry_tons,
+      }))
+    );
+    main.innerHTML = `
+      <div class="grid">
+        <div class="card">
+          <h2>同笔对齐口径</h2>
+          <div class="stat">${state.balanced ? "双边平衡" : "对不上"}</div>
+          <p>入塘湿吨 <strong>${state.wet_in_tons}</strong> · 晾晒减重 <strong>${state.loss_tons}</strong> · 留存干吨 <strong>${state.dry_tons}</strong></p>
+          <p class="muted">恒等式：湿吨 − 减重 = 干吨</p>
+        </div>
+        <div class="card">
+          <h2>悬空与假象</h2>
+          <div class="stat">${dangling}</div>
+          <p>草稿待确认 <strong>${state.pending_count}</strong> · 已对齐 <strong>${state.confirmed_count}</strong></p>
+          <p>
+            <span class="badge ${dangling ? "warn" : "ok"}">${dangling ? "存在悬空/假联单" : "无悬空"}</span>
+            <span class="badge ${state.balanced ? "ok" : "warn"}">${state.balanced ? "账实平衡" : "账实不平"}</span>
+          </p>
+        </div>
+      </div>
+      <div class="card">
+        <h2>开对齐草稿联单</h2>
+        <p class="muted">草稿只落联单，正式减重栏与入塘账在确认前不动；确认时持「塘晒对齐锁」原子双写。</p>
+        <form class="inline" id="form-align">
+          <label>联单号<input name="align_code" required placeholder="AL-260403-1" /></label>
+          <label>在塘采掘单<select name="ledger_id">${elig
+            .map((l) => `<option value="${l.id}">${l.ledger_code}（湿吨 ${l.wet_tons}）</option>`)
+            .join("")}</select></label>
+          <label>入塘湿吨<input name="wet_tons" type="number" step="0.1" required /></label>
+          <label>晾晒减重<input name="loss_tons" type="number" step="0.1" min="0" required /></label>
+          <label>备注<input name="note" /></label>
+          <button type="submit">建草稿联单</button>
+        </form>
+      </div>
+      <div class="card">
+        <h2>对齐联单（确认即原子双写）</h2>
+        ${tableFrom(drafts, [
+          { key: "align_code", label: "联单号" },
+          {
+            key: "status",
+            label: "状态",
+            fmt: (r) =>
+              r.status === "已对齐"
+                ? "<span class='badge ok'>已对齐</span>"
+                : "<span class='badge warn'>草稿</span>",
+          },
+          { key: "operator", label: "工号" },
+          { key: "confirmed_at", label: "确认时间", fmt: (r) => r.confirmed_at || "—" },
+        ])}
+        <div id="align-confirm"></div>
+      </div>
+      <div class="card">
+        <h2>联单明细（湿吨 / 减重 / 干吨）</h2>
+        ${tableFrom(lineRows, [
+          { key: "align_code", label: "联单" },
+          { key: "ledger_code", label: "采掘单" },
+          { key: "wet_tons", label: "入塘湿吨" },
+          { key: "loss_tons", label: "晾晒减重" },
+          { key: "dry_tons", label: "留存干吨" },
+          { key: "status", label: "联单状态" },
+        ])}
+      </div>
+      <div class="card">
+        <h2>正式晾晒减重栏</h2>
+        ${tableFrom(state.losses, [
+          { key: "ledger_code", label: "采掘单" },
+          { key: "wet_tons", label: "湿吨" },
+          { key: "loss_tons", label: "减重" },
+          { key: "dry_tons", label: "干吨" },
+          { key: "operator", label: "工号" },
+        ])}
+      </div>
+      <div class="card">
+        <h2>悬空 / 错账告警</h2>
+        ${
+          dangling === 0 && state.mismatches.length === 0
+            ? "<p class='muted'>无假已入塘、假已减重、假联单；双边账同笔对齐。</p>"
+            : `
+          <ul>
+            ${state.dangling_loss_align_ids
+              .map((id) => `<li>联单 #${id}：正式减重栏有行但联单未确认（疑假已减重）</li>`)
+              .join("")}
+            ${state.dangling_intake_align_ids
+              .map((id) => `<li>联单 #${id}：入塘账已记但减重未落（入塘成功减重悬空）</li>`)
+              .join("")}
+            ${state.unbacked_confirmed_align_ids
+              .map((id) => `<li>联单 #${id}：显示已对齐但正式栏缺侧（疑假联单）</li>`)
+              .join("")}
+            ${state.mismatches
+              .map((m) => `<li>联单 #${m.align_id}：${m.reason}</li>`)
+              .join("")}
+          </ul>`
+        }
+      </div>
+      <div class="card">
+        <h2>塘晒对齐锁痕迹</h2>
+        ${tableFrom(state.lock_traces || [], [
+          { key: "actor", label: "工号" },
+          {
+            key: "outcome",
+            label: "结果",
+            fmt: (r) =>
+              r.outcome === "won"
+                ? "<span class='badge ok'>won</span>"
+                : "<span class='badge warn'>lost</span>",
+          },
+          { key: "created_at", label: "时间" },
+        ])}
+      </div>`;
+
+    const box = document.getElementById("align-confirm");
+    drafts
+      .filter((d) => d.status === "草稿")
+      .forEach((d) => {
+        const b = el("button", "", `确认对齐 ${d.align_code}（原子双写）`);
+        b.onclick = async () => {
+          try {
+            await API.post(`/api/align/drafts/${d.id}/confirm`, {});
+            flash("联单已确认：入塘与减重同笔双写", "ok");
+            renderReconcile();
+          } catch (e) {
+            flash(e.message, "err");
+          }
+        };
+        box.appendChild(b);
+      });
+    document.getElementById("form-align").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      try {
+        await API.post("/api/align/drafts", {
+          align_code: fd.get("align_code"),
+          note: fd.get("note") || "",
+          lines: [
+            {
+              ledger_id: parseInt(fd.get("ledger_id"), 10),
+              wet_tons: parseFloat(fd.get("wet_tons")),
+              loss_tons: parseFloat(fd.get("loss_tons")),
+            },
+          ],
+        });
+        flash("草稿联单已建，正式栏未动", "ok");
+        renderReconcile();
+      } catch (e) {
+        flash(e.message, "err");
+      }
+    };
+  }
+
   function bindNav() {
     /* 顶栏由 vue-shell.js 托管 */
   }
@@ -576,6 +775,7 @@
     home: renderHome,
     cut: renderCut,
     dry: renderDry,
+    reconcile: renderReconcile,
     press: renderPress,
     calorific: renderCalorific,
     stack: renderStack,

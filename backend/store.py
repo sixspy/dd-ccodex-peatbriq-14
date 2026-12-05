@@ -20,9 +20,12 @@ def resolve_db() -> Path:
 def open_db(path: Path | None = None) -> sqlite3.Connection:
     p = path or resolve_db()
     p.parent.mkdir(parents=True, exist_ok=True)
-    c = sqlite3.connect(str(p), check_same_thread=False)
+    c = sqlite3.connect(str(p), check_same_thread=False, timeout=5.0)
     c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode = WAL")
     c.execute("PRAGMA foreign_keys = ON")
+    # 写入争用时等待持锁方提交，而不是立刻抛 database is locked
+    c.execute("PRAGMA busy_timeout = 5000")
     return c
 
 
@@ -213,6 +216,48 @@ CREATE TABLE IF NOT EXISTS stub_moisture_meter (
   linked INTEGER NOT NULL DEFAULT 0,
   last_pct REAL,
   updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ton_align_drafts (
+  id INTEGER PRIMARY KEY,
+  align_code TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT '草稿',
+  confirmed_at TEXT DEFAULT '',
+  operator TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ton_align_lines (
+  id INTEGER PRIMARY KEY,
+  draft_id INTEGER NOT NULL REFERENCES ton_align_drafts(id),
+  ledger_id INTEGER NOT NULL REFERENCES cut_ledgers(id),
+  wet_tons REAL NOT NULL,
+  loss_tons REAL NOT NULL,
+  dry_tons REAL NOT NULL,
+  UNIQUE(draft_id, ledger_id)
+);
+
+CREATE TABLE IF NOT EXISTS drying_weight_loss (
+  id INTEGER PRIMARY KEY,
+  align_id INTEGER NOT NULL,
+  ledger_id INTEGER NOT NULL REFERENCES cut_ledgers(id),
+  wet_tons REAL NOT NULL,
+  loss_tons REAL NOT NULL,
+  dry_tons REAL NOT NULL,
+  operator TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE(align_id, ledger_id)
+);
+
+CREATE TABLE IF NOT EXISTS ton_align_book (
+  id INTEGER PRIMARY KEY,
+  align_id INTEGER NOT NULL,
+  ledger_id INTEGER NOT NULL REFERENCES cut_ledgers(id),
+  side TEXT NOT NULL,
+  tons REAL NOT NULL,
+  operator TEXT DEFAULT '',
+  created_at TEXT NOT NULL
 );
 """
 

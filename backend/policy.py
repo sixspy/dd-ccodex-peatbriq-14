@@ -71,6 +71,10 @@ def handbook_blocks() -> list[dict]:
             "title": "争用",
             "body": "同一机次的结批与热值写口互斥。落败工班只记痕迹，不得覆盖正式证。",
         },
+        {
+            "title": "塘晒对齐",
+            "body": "湿吨入塘与晾晒减重必须同笔对齐：草稿联单不动正式栏，确认时持塘晒对齐锁原子双写，任一侧失败两侧都不留半笔，禁止入塘成功减重悬空。",
+        },
     ]
     return base + list(HANDBOOK_APPEND)
 
